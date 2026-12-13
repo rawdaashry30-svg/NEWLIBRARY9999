@@ -1,0 +1,30 @@
+'use strict';
+const API = 'https://openlibrary.org/search.json';
+const $ = (selector) => document.querySelector(selector);
+const grid = $('#book-grid'), statusMessage = $('#status-message'), loadMore = $('#load-more');
+const searchInput = $('#search-input'), categoryFilter = $('#category-filter');
+let currentView = 'all', currentQuery = 'popular fiction', page = 1, totalFound = 0, books = [], loading = false;
+let shelf = loadShelf();
+function loadShelf(){ try{return JSON.parse(localStorage.getItem('waraq-shelf')||'{"favorites":[],"unread":[],"read":[]}')}catch{return {favorites:[],unread:[],read:[]}} }
+function saveShelf(){localStorage.setItem('waraq-shelf',JSON.stringify(shelf));updateCounts()}
+function updateCounts(){ $('#fav-count').textContent=shelf.favorites.length;$('#unread-count').textContent=shelf.unread.length;$('#read-count').textContent=shelf.read.length; }
+function bookId(book){return book.key || `${book.title}-${(book.author_name||[])[0]||'unknown'}`}
+function coverUrl(book){return book.cover_i?`https://covers.openlibrary.org/b/id/${book.cover_i}-M.jpg`:''}
+function categoryQuery(value){const map={fiction:'fiction',fantasy:'fantasy',science:'science',history:'history',romance:'romance',mystery:'mystery',biography:'biography',philosophy:'philosophy'};return map[value]||''}
+function isIn(list,id){return shelf[list].includes(id)}
+function setShelf(list,id,enabled){shelf[list]=enabled?[...new Set([...shelf[list],id])]:shelf[list].filter(x=>x!==id);if(list==='read'&&enabled)shelf.unread=shelf.unread.filter(x=>x!==id);if(list==='unread'&&enabled)shelf.read=shelf.read.filter(x=>x!==id);saveShelf();renderBooks()}
+function escapeHtml(value=''){return String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function renderBooks(){let list=books;if(currentView!=='all'){list=list.filter(b=>isIn(currentView,bookId(b)))}const cat=categoryFilter.value;if(cat!=='all')list=list.filter(b=>(b.subject||[]).some(s=>s.toLowerCase().includes(categoryQuery(cat))));
+ grid.innerHTML='';if(!list.length){grid.innerHTML='<div class="empty-state">لا توجد كتب في هذا الرف حتى الآن.<br>جرّبي البحث أو أضيفي كتبًا إلى قائمتك.</div>';return}
+ list.forEach(book=>{const id=bookId(book),fav=isIn('favorites',id),read=isIn('read',id),unread=isIn('unread',id);const card=document.createElement('article');card.className='book-card';card.innerHTML=`<div class="cover-wrap">${coverUrl(book)?`<img loading="lazy" src="${coverUrl(book)}" alt="غلاف ${escapeHtml(book.title)}" onerror="this.remove()">`:'<span class="cover-placeholder" aria-hidden="true">▤</span>'}</div><h3 class="book-title">${escapeHtml(book.title||'عنوان غير معروف')}</h3><p class="book-author">${escapeHtml((book.author_name||['مؤلف غير معروف']).slice(0,2).join('، '))}</p><span class="book-year">${book.first_publish_year||'سنة النشر غير متاحة'}</span><div class="book-tags">${(book.subject||[]).slice(0,2).map(s=>`<span class="book-tag">${escapeHtml(s)}</span>`).join('')}</div><div class="card-actions"><button type="button" class="favorite-btn ${fav?'is-favorite':''}" aria-pressed="${fav}">${fav?'♥ في المفضلة':'♡ أضف للمفضلة'}</button><button type="button" class="read-btn ${read?'is-read':''}" aria-pressed="${read}">${read?'✓ تمت القراءة':'تمت القراءة'}</button><button type="button" class="unread-btn" aria-pressed="${unread}">${unread?'✓ في لم أقرأ':'لم أقرأ بعد'}</button></div>`;
+ card.querySelector('.favorite-btn').addEventListener('click',()=>setShelf('favorites',id,!fav));card.querySelector('.read-btn').addEventListener('click',()=>setShelf('read',id,!read));card.querySelector('.unread-btn').addEventListener('click',()=>setShelf('unread',id,!unread));grid.appendChild(card)});
+}
+async function fetchBooks(reset=true){if(loading)return;loading=true;loadMore.hidden=true;if(reset){page=1;books=[];grid.innerHTML=''}statusMessage.textContent='جاري البحث عن الكتب…';const q=searchInput.value.trim()||currentQuery;const cat=categoryFilter.value;const subject=cat!=='all'?categoryQuery(cat):'';const params=new URLSearchParams({q,fields:'key,title,author_name,first_publish_year,cover_i,subject',limit:'24',page:String(page)});if(subject)params.set('subject',subject);
+ try{const response=await fetch(`${API}?${params.toString()}`);if(!response.ok)throw new Error('تعذر الاتصال بمصدر الكتب');const data=await response.json();totalFound=data.numFound||data.num_found||0;const newBooks=data.docs||[];books=reset?newBooks:[...books,...newBooks];statusMessage.textContent=`عرض ${books.length} من ${totalFound.toLocaleString('ar-EG')} نتيجة تقريبًا`;$('#results-summary').textContent=totalFound?`${totalFound.toLocaleString('ar-EG')} نتيجة متاحة`:'لا توجد نتائج';loadMore.hidden=books.length>=totalFound||newBooks.length===0;renderBooks();}
+ catch(error){statusMessage.textContent='لم نتمكن من تحميل الكتب. تأكدي من اتصال الإنترنت ثم حاولي مرة أخرى.';grid.innerHTML='<div class="empty-state">قد يكون مصدر الكتب غير متاح مؤقتًا. أعيدي المحاولة بعد قليل.</div>';console.error(error)}finally{loading=false}}
+$('#search-form').addEventListener('submit',e=>{e.preventDefault();currentQuery=searchInput.value.trim()||'popular fiction';currentView='all';setActiveNav();fetchBooks(true)});
+categoryFilter.addEventListener('change',()=>{if(currentView==='all')fetchBooks(true);else renderBooks()});
+loadMore.addEventListener('click',()=>{page++;fetchBooks(false)});
+function setActiveNav(){document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.view===currentView));const titles={all:'اكتشف مكتبتك',favorites:'كتبك المفضلة',unread:'كتب لم أقرأها بعد',read:'كتب تمت قراءتها'};$('#section-title').textContent=titles[currentView];$('#section-kicker').textContent=currentView==='all'?'رفوف مفتوحة':'رفك الشخصي';}
+document.querySelectorAll('.nav-button').forEach(button=>button.addEventListener('click',()=>{currentView=button.dataset.view;setActiveNav();if(currentView==='all'&&books.length===0)fetchBooks(true);else renderBooks()}));
+updateCounts();fetchBooks(true);
